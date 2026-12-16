@@ -38,18 +38,41 @@ function start() {
         throw new Error(`[TilingWindowManager] ${label} is assigned to macOS.`);
     }
 
+    const spacesAvailable = hs.screen.spacesAvailable();
     const filter = hs.windowfilter.create({
-        override: { currentSpace: true, visible: true, fullscreen: false, allowRoles: "AXStandardWindow" },
+        override: {
+            visible: true,
+            fullscreen: false,
+            allowRoles: "AXStandardWindow",
+            ...(!spacesAvailable && { currentSpace: true }),
+        },
         apps: { "net.tenshu.Hammerspoon-2": false },
     });
     const mode = hs.hotkey.createModal();
 
-    let axis = "horizontal";
-    let order = [];
-    let lastLaidOutOrder = [];
+    const layouts = new Map();
+    let activeDesktopKey = currentDesktop()?.key;
+    let preserveOnNextReflow = false;
     let pendingReflow;
     let focusBorder;
     let borderedWindowId;
+
+    function currentDesktop() {
+        const screen = hs.screen.primary();
+        if (!screen) return;
+
+        const space = screen.currentSpace;
+        if ((spacesAvailable && !space) || space?.type === "fullscreen") return;
+
+        return { screen, space, key: `${screen.id}:${space?.id ?? "default"}` };
+    }
+
+    function layoutFor(desktop) {
+        if (!layouts.has(desktop.key)) {
+            layouts.set(desktop.key, { axis: "horizontal", order: [], observedOrder: [] });
+        }
+        return layouts.get(desktop.key);
+    }
 
     function hideFocusBorder() {
         focusBorder?.hide();
@@ -59,8 +82,9 @@ function start() {
     function showFocusBorder(win) {
         if (!mode.isActive) return;
 
-        const screen = hs.screen.primary();
-        if (!screen || !win || win.screen?.id !== screen.id || !filter.isWindowAllowed(win)) {
+        const desktop = currentDesktop();
+        if (!desktop || !win || win.screen?.id !== desktop.screen.id || !filter.isWindowAllowed(win)
+            || (desktop.space && !desktop.space.windowIDs().includes(win.id))) {
             hideFocusBorder();
             return;
         }
@@ -103,23 +127,24 @@ function start() {
         if (win && win.id === borderedWindowId) hideFocusBorder();
     }
 
-    function refreshWindows(screen) {
+    function refreshWindows(desktop, layout) {
+        const spaceWindowIDs = desktop.space ? new Set(desktop.space.windowIDs()) : null;
         const windows = new Map();
         for (const win of filter.windows("createdLast")) {
-            if (win.screen?.id === screen.id) {
+            if (win.screen?.id === desktop.screen.id && (!spaceWindowIDs || spaceWindowIDs.has(win.id))) {
                 windows.set(win.id, win);
             }
         }
 
-        const remaining = order.filter(id => windows.has(id));
+        const remaining = layout.order.filter(id => windows.has(id));
         const known = new Set(remaining);
-        order = remaining.concat([...windows.keys()].filter(id => !known.has(id)));
+        layout.order = remaining.concat([...windows.keys()].filter(id => !known.has(id)));
         return windows;
     }
 
-    function applyLayout(screen, windows) {
+    function applyLayout(screen, layout, windows) {
         const area = screen.frame;
-        lastLaidOutOrder = order.slice();
+        const { axis, order } = layout;
 
         order.forEach((id, index) => {
             const win = windows.get(id);
@@ -137,31 +162,35 @@ function start() {
         updateFocusBorder();
     }
 
-    function reflow(force) {
-        const screen = hs.screen.primary();
-        if (!screen) return;
-
-        const windows = refreshWindows(screen);
-        const changed = order.length !== lastLaidOutOrder.length
-            || order.some((id, index) => id !== lastLaidOutOrder[index]);
-        if (force || changed) applyLayout(screen, windows);
+    function reflow(desktop, force = false, preserveFrames = false) {
+        const layout = layoutFor(desktop);
+        const windows = refreshWindows(desktop, layout);
+        const { order, observedOrder } = layout;
+        const changed = order.length !== observedOrder.length
+            || order.some((id, index) => id !== observedOrder[index]);
+        layout.observedOrder = order.slice();
+        if (force || (changed && !preserveFrames)) applyLayout(desktop.screen, layout, windows);
+        else updateFocusBorder();
     }
 
     function useMotion(motion, swap) {
-        if (motion.axis !== axis) return;
-
-        const screen = hs.screen.primary();
+        const desktop = currentDesktop();
         const focused = hs.window.focusedWindow();
-        if (!screen || !focused) return;
+        if (!desktop || !focused) return;
 
-        const windows = refreshWindows(screen);
+        const layout = layoutFor(desktop);
+        if (motion.axis !== layout.axis) return;
+
+        const windows = refreshWindows(desktop, layout);
+        const { order } = layout;
         const current = order.indexOf(focused.id);
         const next = current + motion.step;
         if (current === -1 || next < 0 || next >= order.length) return;
 
         if (swap) {
             [order[current], order[next]] = [order[next], order[current]];
-            applyLayout(screen, windows);
+            layout.observedOrder = order.slice();
+            applyLayout(desktop.screen, layout, windows);
         } else {
             windows.get(order[next]).focus();
         }
@@ -169,10 +198,33 @@ function start() {
 
     function scheduleReflow() {
         pendingReflow?.stop();
+        pendingReflow = undefined;
+
+        const desktopKey = currentDesktop()?.key;
+        if (desktopKey !== activeDesktopKey) {
+            activeDesktopKey = desktopKey;
+            preserveOnNextReflow = true;
+            hideFocusBorder();
+        }
+        if (desktopKey === undefined) return;
+
         pendingReflow = hs.timer.doAfter(reflowDelay, () => {
             pendingReflow = undefined;
-            reflow(false);
+            const desktop = currentDesktop();
+            if (desktop?.key !== desktopKey) {
+                scheduleReflow();
+                return;
+            }
+
+            // Adopt the destination's window list after a Space switch without moving its windows.
+            const preserveFrames = preserveOnNextReflow;
+            preserveOnNextReflow = false;
+            reflow(desktop, false, preserveFrames);
         });
+    }
+
+    function onSpaceChange(change) {
+        if (change?.screen?.id === hs.screen.primary()?.id) scheduleReflow();
     }
 
     mode.bind([], "escape", () => mode.exit());
@@ -183,10 +235,17 @@ function start() {
         mode.bind(["shift"], motion.key, () => useMotion(motion, true));
     }
     mode.bind([], "space", () => {
-        axis = axis === "horizontal" ? "vertical" : "horizontal";
-        reflow(true);
+        const desktop = currentDesktop();
+        if (!desktop) return;
+
+        const layout = layoutFor(desktop);
+        layout.axis = layout.axis === "horizontal" ? "vertical" : "horizontal";
+        reflow(desktop, true);
     });
-    mode.bind([], reflowKey, () => reflow(true));
+    mode.bind([], reflowKey, () => {
+        const desktop = currentDesktop();
+        if (desktop) reflow(desktop, true);
+    });
 
     const trigger = hs.hotkey.bind(mods, key, () => mode.enter());
     if (!trigger) {
@@ -206,6 +265,7 @@ function start() {
     function cleanup() {
         pendingReflow?.stop();
         try {
+            if (spacesAvailable) hs.screen.off("spaceChange", onSpaceChange);
             for (const [event, listener] of listeners) filter.off(event, listener);
         } finally {
             trigger.destroy();
@@ -216,6 +276,7 @@ function start() {
 
     try {
         for (const [event, listener] of listeners) filter.on(event, listener);
+        if (spacesAvailable) hs.screen.on("spaceChange", onSpaceChange);
     } catch (error) {
         cleanup();
         throw error;
