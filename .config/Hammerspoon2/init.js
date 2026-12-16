@@ -20,3 +20,4 @@ hs.notify.show("Hammerspoon 2", "Config loaded successfully.")
 // })
 
 hs.spoons.load("TilingWindowManager").start();
+hs.spoons.load("VimInputReset").start();

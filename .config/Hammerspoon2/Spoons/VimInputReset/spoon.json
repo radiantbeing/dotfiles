@@ -1,0 +1,7 @@
+{
+    "name": "VimInputReset",
+    "author": "VimInputReset contributors",
+    "version": "0.1.0",
+    "description": "Send Escape and switch to the English ABC input source with Control+[.",
+    "minimumHSVersion": "1.0.0-beta.9"
+}
