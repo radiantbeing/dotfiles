@@ -3,16 +3,30 @@ const leftBracketKey = 33;
 const modifiers = ["ctrl"];
 const englishSourceID = "com.apple.keylayout.ABC";
 let hotkey;
+let focusFilter;
 
-function escapeToEnglish() {
-    hs.eventtap.keyStroke([], "escape");
-
+function switchToEnglish() {
     if (hs.keycodes.currentSourceID() !== englishSourceID && !hs.keycodes.setSourceID(englishSourceID)) {
         console.error("[VimInputReset] Could not select the ABC input source.");
     }
 }
 
+function escapeToEnglish() {
+    hs.eventtap.keyStroke([], "escape");
+    switchToEnglish();
+}
+
 function start() {
+    if (!focusFilter) {
+        try {
+            const filter = hs.windowfilter.create({ default: { allowRoles: "*" } });
+            filter.on("windowFocused", switchToEnglish);
+            focusFilter = filter;
+        } catch (error) {
+            console.error(`[VimInputReset] Could not watch window focus: ${error.message}`);
+        }
+    }
+
     if (hotkey) return;
 
     if (!hs.permissions.checkEventPosting()) {
@@ -30,6 +44,8 @@ function start() {
 }
 
 function stop() {
+    focusFilter?.off("windowFocused", switchToEnglish);
+    focusFilter = undefined;
     hotkey?.destroy();
     hotkey = undefined;
 }

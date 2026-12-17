@@ -2,6 +2,6 @@
     "name": "VimInputReset",
     "author": "VimInputReset contributors",
     "version": "0.1.0",
-    "description": "Send Escape and switch to the English ABC input source with Control+[.",
+    "description": "Switch to English ABC on window focus changes or after sending Escape with Control+[.",
     "minimumHSVersion": "1.0.0-beta.9"
 }
