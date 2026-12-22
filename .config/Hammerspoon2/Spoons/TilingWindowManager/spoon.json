@@ -1,7 +1,7 @@
 {
     "name": "TilingWindowManager",
     "author": "TilingWindowManager contributors",
-    "version": "0.1.0",
-    "description": "Automatic window tiling with Vim-style focus and movement.",
+    "version": "0.2.0",
+    "description": "Automatic window tiling with global Vim-style hotkeys and drag-to-reorder.",
     "minimumHSVersion": "1.0.0-beta.9"
 }
