@@ -98,11 +98,16 @@ function positions(axis = "x", windows = spaces.get(currentSpaceID)) {
 }
 function switchSpace(id) { currentSpaceID = id; spaceListener({ screen }); }
 
+const ghost = makeWindow(7);
+ghost.frame = new HSRect(450, 0, 0, 0);
+spaces.get(1).push(ghost);
 spoon.start();
 spoon.start();
 flush();
 assert(bindings.size === 9 && watcher.listenOnly, "nine global hotkeys, listen-only mouse watcher, idempotent start");
-assert(positions() === "0,300,600", "initial horizontal tiling");
+assert(positions("x", [a, b, c]) === "0,300,600", "initial horizontal tiling excludes zero-size window");
+assert(ghost.frame.w === 0 && ghost.frame.h === 0, "zero-size helper is never tiled");
+spaces.get(1).pop();
 focused = a;
 press(37);
 assert(focused === b, "Option+L focuses right window");

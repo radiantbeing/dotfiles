@@ -103,9 +103,14 @@ function start() {
         return layouts.get(desktop.key);
     }
 
+    function hasUsableSize(win) {
+        const frame = win.frame;
+        return frame.w > 0 && frame.h > 0;
+    }
+
     function isManagedWindow(win, desktop) {
         return win && desktop && win.screen?.id === desktop.screen.id
-            && filter.isWindowAllowed(win)
+            && filter.isWindowAllowed(win) && hasUsableSize(win)
             && (!desktop.space || desktop.space.windowIDs().includes(win.id));
     }
 
@@ -113,7 +118,7 @@ function start() {
         const spaceWindowIDs = desktop.space ? new Set(desktop.space.windowIDs()) : null;
         const windows = new Map();
         for (const win of filter.windows("createdLast")) {
-            if (win.screen?.id === desktop.screen.id && (!spaceWindowIDs || spaceWindowIDs.has(win.id))) {
+            if (win.screen?.id === desktop.screen.id && (!spaceWindowIDs || spaceWindowIDs.has(win.id)) && hasUsableSize(win)) {
                 windows.set(win.id, win);
             }
         }
@@ -396,8 +401,12 @@ function start() {
             return;
         }
         const desktop = syncDesktop();
-        if (!isManagedWindow(win, desktop)) return;
+        if (!desktop || win.screen?.id !== desktop.screen.id || !filter.isWindowAllowed(win)
+            || (desktop.space && !desktop.space.windowIDs().includes(win.id))) return;
         const layout = layoutFor(desktop);
+        const wasManaged = layout.order.includes(win.id);
+        if (wasManaged !== hasUsableSize(win)) { scheduleReflow(); return; }
+        if (!wasManaged) return;
         const windows = refreshWindows(desktop, layout);
         const index = layout.order.indexOf(win.id);
         if (index < 0) return;
